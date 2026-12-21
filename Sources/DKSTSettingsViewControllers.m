@@ -1,3 +1,4 @@
+#import "PreferencesApp/DKSTUpdateLoader.h"
 #import "DKSTSettingsViewControllers.h"
 #import "DKSTConstants.h"
 #import "DKSTShortcutRecorder.h"
@@ -1588,6 +1589,15 @@ static NSDictionary *DKSTIMEInfoPlist() {
   prefsVerLabel.alignment = NSTextAlignmentCenter;
   [stackView addView:prefsVerLabel inGravity:NSStackViewGravityTop];
 
+  NSButton *check = [NSButton buttonWithTitle:@"업데이트 확인…" target:self
+                                       action:@selector(checkForUpdates:)];
+  if (@available(macOS 12.0, *)) {
+    check.toolTip = @"환경설정을 실행하면 하루 한 번 자동으로 확인합니다.";
+  } else {
+    check.title = @"GitHub에서 업데이트 확인…";
+  }
+  [stackView addView:check inGravity:NSStackViewGravityTop];
+
   // Links
   NSButton *githubButton = [NSButton buttonWithTitle:@"GitHub 페이지"
                                               target:self
@@ -1629,7 +1639,12 @@ static NSDictionary *DKSTIMEInfoPlist() {
   copyLabel.font = [NSFont systemFontOfSize:11];
   [stackView addView:copyLabel inGravity:NSStackViewGravityTop];
 
-  self.preferredContentSize = NSMakeSize(550, 420);
+  self.preferredContentSize = NSMakeSize(550, 465);
+}
+
+- (void)checkForUpdates:(id)sender {
+  (void)sender;
+  DKSTCheckUpdates(YES);
 }
 
 - (void)openGitHub:(id)sender {

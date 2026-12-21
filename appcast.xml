@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+<channel>
+<title>DKST macOS용 한글입력기</title>
+<sparkle:bundleIdentifier>com.dinkisstyle.inputmethod.DKST</sparkle:bundleIdentifier>
+</channel></rss><!-- sparkle-signatures:
+edSignature: 3ajJpggIkGjZ431Ke3ya9P2OPVU/3FJE+8IvN5p26axc9N80wCd3LLZh6Rc7O8ucMlBdbQ+HHbtsNtsCnxzaCw==
+length: 536
+-->

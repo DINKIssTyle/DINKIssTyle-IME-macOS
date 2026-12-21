@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+# Only install on the boot volume. Never remove the live input method here.
+[[ "$3" == / ]] || exit 1
+stage=/private/var/db/com.dinkisstyle.inputmethod.DKST
+[[ ! -L "$stage" && ! -L "$stage/DKST.app" ]] || exit 1
+if [[ -e "$stage" ]]; then
+    [[ $(/usr/bin/stat -f '%u' "$stage") == 0 ]] || exit 1
+    /bin/chmod 700 "$stage"
+fi

@@ -59,6 +59,8 @@ if [ -z "$DEVELOPER_DIR" ] && xcode-select -p | grep -q "CommandLineTools"; then
     fi
 fi
 
+source Scripts/sparkle.sh
+
 # Setup directories
 rm -rf build
 mkdir -p build/DKST.app/Contents/MacOS
@@ -93,6 +95,17 @@ set_plist_string build/DKST.app/Contents/Info.plist CFBundleShortVersionString "
 set_plist_string build/DKST.app/Contents/Info.plist CFBundleVersion "$DKST_BUNDLE_VERSION"
 set_plist_string build/DKST.app/Contents/Info.plist DKSTVersionDisplay "$DKST_VERSION_DISPLAY"
 set_plist_string build/DKST.app/Contents/Info.plist DKSTBuildMode "$BUILD_MODE"
+
+ime_plist=build/DKST.app/Contents/Info.plist
+set_plist_string "$ime_plist" SUPublicEDKey "$SPARKLE_PUBLIC_KEY"
+set_plist_string "$ime_plist" SUFeedURL "https://raw.githubusercontent.com/DINKIssTyle/DINKIssTyle-IME-macOS/main/appcast.xml"
+for key in SURequireSignedFeed SURequireFeedBundleIdentifier SUVerifyUpdateBeforeExtraction SUAllowsPackageUpdates; do
+    plutil -replace "$key" -bool YES "$ime_plist"
+done
+for key in SUEnableAutomaticChecks SUAllowsAutomaticUpdates SUEnableJavaScript SUAllowsKeyRotationBeforeExtraction; do
+    plutil -replace "$key" -bool NO "$ime_plist"
+done
+plutil -replace SUSignedFeedFailureExpirationInterval -integer 0 "$ime_plist"
 
 # Compile XIB
 echo "Compiling XIB..."
@@ -133,6 +146,27 @@ clang -arch x86_64 -arch arm64 -mmacosx-version-min=10.15 \
     Sources/DKSTShortcutRecorder.m \
     -framework Cocoa -framework Carbon -weak_framework UniformTypeIdentifiers -I Sources
 
+# Keep the settings executable loadable on Catalina and Big Sur.
+settings=build/DKSTSettings.app/Contents
+plugin="$settings/PlugIns/DKSTUpdates.bundle/Contents"
+mkdir -p "$plugin/MacOS" "$settings/Frameworks"
+ditto "$SPARKLE_DIR/Sparkle.framework" "$settings/Frameworks/Sparkle.framework"
+cp "$SPARKLE_DIR/LICENSE" "$settings/Resources/Sparkle-LICENSE.txt"
+clang -arch x86_64 -arch arm64 -mmacosx-version-min=12.0 -fobjc-arc -Wall -Wextra \
+    $OPTIMIZATION $DEBUG_FLAGS -bundle -F "$SPARKLE_DIR" -framework Sparkle \
+    -framework Cocoa -framework Carbon -framework Security -rpath @executable_path/../Frameworks \
+    Sources/PreferencesApp/DKSTUpdates.m -o "$plugin/MacOS/DKSTUpdates"
+cat > "$plugin/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>DKSTUpdates</string>
+<key>CFBundleIdentifier</key><string>com.dinkisstyle.inputmethod.DKST.updates</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleVersion</key><string>$DKST_BUNDLE_VERSION</string>
+<key>NSPrincipalClass</key><string>DKSTUpdates</string>
+</dict></plist>
+EOF
+
 # Create simple Info.plist for Settings
 cat > build/DKSTSettings.app/Contents/Info.plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -141,6 +175,11 @@ cat > build/DKSTSettings.app/Contents/Info.plist <<EOF
 <dict>
     <key>CFBundleExecutable</key>
     <string>DKSTSettings</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>ko</string>
+        <string>en</string>
+    </array>
     <key>CFBundleIdentifier</key>
     <string>com.dinkisstyle.inputmethod.DKST.settings</string>
     <key>CFBundleName</key>
@@ -171,7 +210,7 @@ cp dictup.sh build/DKSTSettings.app/Contents/Resources/
 
 # Copy Settings app into Input Method Resources
 rm -rf build/DKST.app/Contents/Resources/DKSTSettings.app
-cp -r build/DKSTSettings.app build/DKST.app/Contents/Resources/
+ditto build/DKSTSettings.app build/DKST.app/Contents/Resources/DKSTSettings.app
 
 # Codesign the built apps. Debug builds default to ad-hoc signatures so a
 # revoked or expired local development certificate cannot make the result
@@ -196,6 +235,12 @@ if [ "$BUILD_MODE" = "release" ] && [ -z "$SIGNING_IDENTITY" ]; then
         printf '%s\n' "$AVAILABLE_IDENTITIES" |
             awk 'index($0, "\"Developer ID Application:") { print $2; exit }'
     )"
+fi
+
+if [ "$SIGNING_IDENTITY" = "-" ] || [ -z "$SIGNING_IDENTITY" ]; then
+    for settings_path in build/DKSTSettings.app build/DKST.app/Contents/Resources/DKSTSettings.app; do
+        sign_sparkle "$settings_path/Contents" --force --sign -
+    done
 fi
 
 if [ "$SIGNING_IDENTITY" = "-" ]; then
@@ -236,6 +281,9 @@ elif [ -n "$SIGNING_IDENTITY" ]; then
             ;;
     esac
 
+    for settings_path in build/DKSTSettings.app build/DKST.app/Contents/Resources/DKSTSettings.app; do
+        sign_sparkle "$settings_path/Contents" "${CODESIGN_ARGS[@]}"
+    done
     codesign "${CODESIGN_ARGS[@]}" build/DKSTSettings.app
     codesign "${CODESIGN_ARGS[@]}" build/DKST.app/Contents/Resources/DKSTSettings.app
     codesign "${CODESIGN_ARGS[@]}" build/DKST.app

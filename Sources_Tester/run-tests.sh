@@ -20,3 +20,4 @@ for source in Sources_Tester/*Tests.m; do
     echo "PASS: $name"
 done
 python3 Sources_Tester/DictionaryUpdaterTests.py
+python3 Sources_Tester/UpdateReleaseTests.py

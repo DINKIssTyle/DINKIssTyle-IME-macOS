@@ -1,2 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Signed by Sparkle. Preserve exact bytes across checkouts.
+/appcast.xml -text

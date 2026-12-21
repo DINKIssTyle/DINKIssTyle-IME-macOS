@@ -1,0 +1,58 @@
+#!/bin/bash
+set -euo pipefail
+[[ "$3" == / ]] || exit 1
+stage=/private/var/db/com.dinkisstyle.inputmethod.DKST
+app="$stage/DKST.app"
+dest="/Library/Input Methods/DKST.app"
+[[ ! -L "$dest" && ! -L "/Library/Input Methods" ]] || exit 1
+/bin/mkdir -p "/Library/Input Methods"
+verify() {
+    /usr/bin/codesign --verify --deep --strict --all-architectures \
+        -R='anchor apple generic and identifier "com.dinkisstyle.inputmethod.DKST" and certificate leaf[subject.OU] = "QQ3GJ5KGP2"' "$1"
+}
+verify "$app"
+# Refuse a downgrade even if another installer ran while downloading.
+if [[ -e "$dest" ]]; then
+    old=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$dest/Contents/Info.plist")
+    new=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")
+    /usr/bin/awk -v a="$old" -v b="$new" 'BEGIN {
+        if (a !~ /^[0-9]+([.][0-9]+)*$/ || b !~ /^[0-9]+([.][0-9]+)*$/) exit 1
+        n=split(a,x,"[.]"); m=split(b,y,"[.]")
+        for (i=1;i<=n || i<=m;i++) if (x[i]+0!=y[i]+0) exit (x[i]+0>y[i]+0)
+    }'
+fi
+# Never force-quit an unresponsive input session.
+uid=$(/usr/bin/stat -f '%u' /dev/console)
+# A system upgrade must not terminate another logged-in user's input session.
+for pid in $(/usr/bin/pgrep -x 'DKST(Settings)?' || true); do
+    owner=$(/bin/ps -o uid= -p "$pid" | /usr/bin/tr -d ' ') || continue
+    if [[ "$owner" != "$uid" ]]; then
+        echo "다른 사용자 세션에서 DKST를 사용 중입니다." >&2
+        exit 1
+    fi
+done
+for name in DKST DKSTSettings; do
+    /usr/bin/pkill -TERM -u "$uid" -x "$name" || [[ $? == 1 ]]
+done
+for ((i=0; i<10; i++)); do
+    if ! /usr/bin/pgrep -x 'DKST(Settings)?' >/dev/null; then break; fi
+    /bin/sleep 1
+done
+if /usr/bin/pgrep -x 'DKST(Settings)?' >/dev/null; then exit 1; fi
+
+backup=$(/usr/bin/mktemp -d "$stage/previous.XXXXXXXX")
+if [[ -d "$dest" ]]; then
+    /bin/mv "$dest" "$backup/DKST.app"
+fi
+if ! /bin/mv "$app" "$dest" || ! verify "$dest"; then
+    if [[ -e "$dest" ]]; then /bin/mv "$dest" "$backup/rejected.app"; fi
+    if [[ -d "$backup/DKST.app" ]]; then /bin/mv "$backup/DKST.app" "$dest"; fi
+    exit 1
+fi
+# Keep only the last rollback copy, outside the input-source search paths.
+if [[ -d "$backup/DKST.app" ]]; then
+    /bin/rm -rf "$stage/rollback"
+    /bin/mv "$backup" "$stage/rollback"
+else
+    /bin/rmdir "$backup"
+fi

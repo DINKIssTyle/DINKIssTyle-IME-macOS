@@ -1,3 +1,4 @@
+#import "DKSTUpdateLoader.h"
 #import "DKSTSettingsWindowController.h"
 #import "DKSTConstants.h"
 #import <Cocoa/Cocoa.h>
@@ -61,6 +62,8 @@ int main(int argc, const char *argv[]) {
     app.delegate = controller;
     
     [controller showWindow:nil]; // Show the window!
+
+    dispatch_async(dispatch_get_main_queue(), ^{ DKSTCheckUpdates(NO); });
 
     // Ensure app stays running
     [app run];
