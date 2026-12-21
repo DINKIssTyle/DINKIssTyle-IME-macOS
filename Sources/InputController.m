@@ -136,7 +136,8 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
     _directInputComposedText = nil;
     _directInputComposedRange = NSMakeRange(NSNotFound, 0);
     _markedReplacementRange = NSMakeRange(NSNotFound, 0);
-    _lastInputClient = inputClient;
+    // The initializer supplies a proxy, not a completed activation.
+    _lastInputClient = nil;
     _lastBundleIdentifierClient = nil;
     _lastInputClientBundleID = nil;
     _lastClientSelectedRange = NSMakeRange(NSNotFound, 0);
@@ -344,6 +345,10 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
 }
 
 - (NSRange)directInputReplacementRange:(id)sender {
+  return [self directInputReplacementRange:sender selection:NULL];
+}
+
+- (NSRange)directInputReplacementRange:(id)sender selection:(NSRange *)selection {
   if (!sender) {
     return _directInputComposedRange;
   }
@@ -356,6 +361,8 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
   } @catch (NSException *exception) {
     DKSTLog(@"Exception reading direct input selection: %@", exception);
   }
+
+  if (selection) *selection = selectedRange;
 
   // The first character replaces a live selection explicitly. Relying on
   // NSNotFound here loses the insertion location needed to track inlineRange.
@@ -464,7 +471,10 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
     _clientSyncRetried = NO;
     DKSTTraceInput(@"keyboard-sync-end", self, _activationSequence, sender, nil, YES, started);
   } @catch (NSException *exception) {
-    _lastClientSyncTime = now;
+    // A slow failure already spent at least half the reply budget. Don't
+    // block the next key on the same endpoint. Start cooldown at completion.
+    _lastClientSyncTime = [NSProcessInfo processInfo].systemUptime;
+    if (_lastClientSyncTime - now >= 0.05) _clientSyncRetried = YES;
     _clientSyncRetryPending = YES;
     DKSTTraceInput(@"keyboard-sync-failed", self, _activationSequence,
                    sender, nil, NO, started);
@@ -526,16 +536,27 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
 }
 
 - (void)rememberSelectedRangeForClient:(id)sender {
-  if (!sender || ![sender respondsToSelector:@selector(selectedRange)]) {
-    _lastClientSelectedRange = NSMakeRange(NSNotFound, 0);
-    return;
-  }
-
   @try {
-    _lastClientSelectedRange = [sender selectedRange];
+    _lastClientSelectedRange = [sender respondsToSelector:@selector(selectedRange)]
+        ? [sender selectedRange] : NSMakeRange(NSNotFound, 0);
   } @catch (NSException *exception) {
     DKSTLog(@"Exception remembering selected range: %@", exception);
     _lastClientSelectedRange = NSMakeRange(NSNotFound, 0);
+  }
+}
+
+// Share the bundle lookup between layout and policy, including a failed
+// lookup. A missing ID must be retried on a later event, never cached forever.
+- (void)initializeInputSession:(id)sender {
+  _lastClientSyncTime = 0;
+  _clientSyncRetried = NO;
+  _initializingInputSession = YES;
+  @try {
+    [self syncInputClient:sender force:YES];
+    [self applyPendingPreferencesForClient:nil];
+    [self refreshMarkedTextPolicyForClient:sender];
+  } @finally {
+    _initializingInputSession = NO;
   }
 }
 
@@ -555,13 +576,7 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
     _lastInputClientBundleID = nil;
     _lastBundleIdentifierClient = nil;
 
-    @try {
-      if ([_candidates isVisible]) {
-        [_candidates hide];
-      }
-    } @catch (NSException *exception) {
-      DKSTLog(@"Exception hiding candidates on client change: %@", exception);
-    }
+    if ([_currentHanjaCandidates count]) [self cancelHanjaCandidates];
 
     if ([self hasPendingComposition]) {
       @try {
@@ -574,18 +589,15 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
     }
   }
 
-  if (clientChanged || _lastInputClient != sender) {
-    _lastClientSyncTime = 0;
-    _clientSyncRetried = NO;
-    [self syncInputClient:sender force:YES];
-    [self refreshMarkedTextPolicyForClient:sender];
+  if (newClient) {
+    _preparedBeforeActivation = YES;
+    [self initializeInputSession:sender];
   } else if (_clientSyncRetryPending) {
     NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
     if (!_clientSyncRetried ||
         (_lastClientSyncTime > 0 && now - _lastClientSyncTime >= 2.0)) {
-      // Retry a known failure once before this client's first key, then
-      // rate-limit further recovery attempts to a 2s cooldown so hung
-      // endpoints are not spammed while transient stalls can still recover.
+      // Give a fast failure one immediate retry. Slow or repeated failures
+      // are retried only on a subsequent key after the cooldown.
       _clientSyncRetried = YES;
       [self syncInputClient:sender force:YES];
     }
@@ -596,10 +608,10 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
   // commitComposition: already handles state cleanup.
 
   if (!_useMarkedTextForClient && [self hasPendingComposition] &&
-      _lastClientSelectedRange.location != NSNotFound &&
-      [sender respondsToSelector:@selector(selectedRange)]) {
+      _lastClientSelectedRange.location != NSNotFound) {
     @try {
-      NSRange selectedRange = [sender selectedRange];
+      NSRange selectedRange = [sender respondsToSelector:@selector(selectedRange)]
+          ? [sender selectedRange] : NSMakeRange(NSNotFound, 0);
       if (selectedRange.location != NSNotFound &&
           !NSEqualRanges(selectedRange, _lastClientSelectedRange)) {
         BOOL selectionContinuesInlineCompletion =
@@ -868,6 +880,16 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
   // Always call super first
   [super activateServer:sender];
 
+  // An early key already prepared this exact session. Preserve its live
+  // syllable once, without skipping a later normal reactivation.
+  BOOL continuing = _preparedBeforeActivation && sender == _lastInputClient &&
+                    [self hasPendingComposition];
+  _preparedBeforeActivation = NO;
+  if (continuing) {
+    DKSTTraceInput(@"activate-end", self, _activationSequence, sender, nil, YES, started);
+    return;
+  }
+
   [self configureReplyTimeoutForClient:sender];
 
   _lastInputClient = sender;
@@ -878,13 +900,8 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
   // Apply the keyboard layout without reselecting the system input source.
   // Reset sync time to ensure override is re-applied even if the XPC
   // connection was re-established after an endpoint invalidation.
-  _lastClientSyncTime = 0;
-  _clientSyncRetried = NO;
-  [self syncInputClient:sender force:YES];
-
   [self resetCompositionState];
-  [self applyPendingPreferencesForClient:nil];
-  [self refreshMarkedTextPolicyForClient:sender];
+  [self initializeInputSession:sender];
   DKSTTraceInput(@"activate-end", self, _activationSequence, sender, nil, YES, started);
 }
 
@@ -925,6 +942,7 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
 
   // Clear non-retaining client references so a deallocated XPC proxy cannot be
   // messaged or confused with a newly allocated client at the same address.
+  _preparedBeforeActivation = NO;
   _lastInputClient = nil;
   _lastBundleIdentifierClient = nil;
   [_lastInputClientBundleID release];
@@ -966,6 +984,17 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
 }
 
 // MARK: - Extracted Input Handling Methods
+
+- (BOOL)hasVisibleHanjaCandidates {
+  if (![_currentHanjaCandidates count]) return NO;
+  @try {
+    return [_candidates isVisible];
+  } @catch (NSException *exception) {
+    DKSTLog(@"Candidate panel unavailable: %@", exception);
+    [self cancelHanjaCandidates];
+    return NO;
+  }
+}
 
 - (BOOL)handleCandidateNavigation:(unsigned short)keyCode client:(id)sender {
   DKSTLog(@"Candidate window is visible, keyCode=%d", keyCode);
@@ -1253,11 +1282,11 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
   // The native controller invalidates its text-document cache only for an
   // event it passes back to the client. Handled Hangul updates stay inside one
   // coherent edit snapshot.
-  if (!handled && textDocument &&
-      [textDocument respondsToSelector:invalidateCacheSelector]) {
+  if (!handled && textDocument) {
     @try {
-      ((void (*)(id, SEL))objc_msgSend)(textDocument,
-                                       invalidateCacheSelector);
+      if ([textDocument respondsToSelector:invalidateCacheSelector]) {
+        ((void (*)(id, SEL))objc_msgSend)(textDocument, invalidateCacheSelector);
+      }
     } @catch (NSException *exception) {
       DKSTLog(@"Exception invalidating text document cache: %@", exception);
     }
@@ -1329,13 +1358,9 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
   [self refreshMarkedTextPolicyForNewComposition:sender];
 
   // 1. Candidate window navigation
-  BOOL candidatesVisible = [_candidates isVisible];
-  if (candidatesVisible) {
-    if ([self handleCandidateNavigation:keyCode client:sender]) {
-      return YES;
-    }
-    // handleCandidateNavigation hides candidates if key wasn't navigation
-    candidatesVisible = NO;
+  if ([self hasVisibleHanjaCandidates] &&
+      [self handleCandidateNavigation:keyCode client:sender]) {
+    return YES;
   }
 
   NSUInteger modifiers =
@@ -1411,12 +1436,12 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
 
   // 6. Enter — pass through. handleEvent: commits after endEdit so the
   // selection snapshot cannot remain anchored to the preceding line.
-  if (keyCode == kDKSTKeyCodeReturn && !candidatesVisible) {
+  if (keyCode == kDKSTKeyCodeReturn) {
     return NO;
   }
 
   // 6b. Space — KIM pattern: commit composed text + Space atomically
-  if (keyCode == kDKSTKeyCodeSpace && !candidatesVisible) {
+  if (keyCode == kDKSTKeyCodeSpace) {
     if ([self hasPendingComposition]) {
       NSString *commit = [engine commitString];
       NSString *composed = [engine composedString];
@@ -1556,16 +1581,18 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
     [replacement appendString:composed];
   }
 
-  NSRange replacementRange = [self directInputReplacementRange:sender];
-  NSUInteger replacementStart = replacementRange.location;
-  if (replacementStart == NSNotFound) {
+  // The replacement decision and insertion location must use one snapshot.
+  NSRange selection = NSMakeRange(NSNotFound, 0);
+  NSRange replacementRange = [self directInputReplacementRange:sender selection:&selection];
+  NSUInteger replacementStart = replacementRange.location == NSNotFound
+      ? selection.location : replacementRange.location;
+
+  if (!hadDirectComposition && replacementStart == NSNotFound) {
+    // If the first snapshot failed, keep the existing recovery attempt.
     @try {
-      NSRange selectedRange = [sender selectedRange];
-      if (selectedRange.location != NSNotFound) {
-        replacementStart = selectedRange.location;
-      }
+      replacementStart = [sender selectedRange].location;
     } @catch (NSException *exception) {
-      DKSTLog(@"Exception getting insertion location: %@", exception);
+      DKSTLog(@"Insertion location unavailable: %@", exception);
     }
   }
 
@@ -1717,7 +1744,7 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
   // If Candidate window is visible, we are likely in the middle of choosing a
   // Hanja. Committing now would flush the Hangul and result in double insertion
   // when Hanja is picked.
-  if ([_candidates isVisible]) {
+  if ([self hasVisibleHanjaCandidates]) {
     return;
   }
 
@@ -1844,7 +1871,7 @@ static NSUInteger DKSTCachedHanjaShortcutModifiers = NSEventModifierFlagOption;
   NSMenu *menu = [[[NSMenu alloc] initWithTitle:@"DKST"] autorelease];
 
   NSMenuItem *settingsItem =
-      [[[NSMenuItem alloc] initWithTitle:@"Settings..."
+      [[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Settings...", @"Input source menu item")
                                   action:@selector(showSettings:)
                            keyEquivalent:@""] autorelease];
   [settingsItem setTarget:self];

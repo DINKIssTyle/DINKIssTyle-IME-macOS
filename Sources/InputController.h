@@ -38,6 +38,8 @@
   BOOL _hanjaShortcutDirty;
   BOOL _clientSyncRetryPending;
   BOOL _clientSyncRetried;
+  BOOL _preparedBeforeActivation;
+  BOOL _initializingInputSession;
   NSUInteger _activationSequence;
   NSArray *_currentHanjaInsertionTexts;
   // Custom Hanja shortcut — MUST remain at the end of the ivar list

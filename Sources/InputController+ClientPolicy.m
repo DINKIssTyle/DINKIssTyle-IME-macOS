@@ -18,7 +18,7 @@ static NSCache *DKSTSharedChromiumDetectionCache(void) {
   // boundaries. Cache it for the specific client that supplied it; policy
   // decisions must not reuse another app's bundle identifier after focus moves.
   if (sender && _lastBundleIdentifierClient == sender &&
-      [_lastInputClientBundleID length] > 0) {
+      (_initializingInputSession || [_lastInputClientBundleID length] > 0)) {
     return _lastInputClientBundleID;
   }
 
@@ -28,9 +28,11 @@ static NSCache *DKSTSharedChromiumDetectionCache(void) {
     if (sender && [sender respondsToSelector:@selector(bundleIdentifier)]) {
       bundleID = [sender bundleIdentifier];
     }
-    if (!bundleID &&
-        [[self client] respondsToSelector:@selector(bundleIdentifier)]) {
-      bundleID = [[self client] bundleIdentifier];
+    if (!bundleID) {
+      id fallback = [self client];
+      if (fallback != sender && [fallback respondsToSelector:@selector(bundleIdentifier)]) {
+        bundleID = [fallback bundleIdentifier];
+      }
     }
   } @catch (NSException *exception) {
     DKSTLog(@"Exception getting client bundle id: %@", exception);

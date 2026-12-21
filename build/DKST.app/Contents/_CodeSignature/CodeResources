@@ -18,11 +18,11 @@
 		</data>
 		<key>Resources/DKSTSettings.app/Contents/Info.plist</key>
 		<data>
-		gDB8UF2PQUu/9ygFSTaFgSwCzG4=
+		hkOrVP7u0ZJRPLhpf0tY8ea8ABo=
 		</data>
 		<key>Resources/DKSTSettings.app/Contents/MacOS/DKSTSettings</key>
 		<data>
-		eTvjSkXrVUV1doro+gLPhC5ZatA=
+		BMYeM9TcHkjXJ0Xm+EUi4du42kI=
 		</data>
 		<key>Resources/DKSTSettings.app/Contents/Resources/About.pdf</key>
 		<data>
@@ -113,6 +113,15 @@
 			<key>optional</key>
 			<true/>
 		</dict>
+		<key>Resources/en.lproj/Localizable.strings</key>
+		<dict>
+			<key>hash</key>
+			<data>
+			myOi859KD2PMVmeHty9c2kipw30=
+			</data>
+			<key>optional</key>
+			<true/>
+		</dict>
 		<key>Resources/hanja.txt</key>
 		<data>
 		dgU2VxW29rjr/kGV40Gp9iwcrzw=
@@ -122,6 +131,15 @@
 			<key>hash</key>
 			<data>
 			hZ5Dil8ImyMGqVNr/QQf/sa64Yg=
+			</data>
+			<key>optional</key>
+			<true/>
+		</dict>
+		<key>Resources/ko.lproj/Localizable.strings</key>
+		<dict>
+			<key>hash</key>
+			<data>
+			eoE+jBwoX15ViZDDcDyAw5rIri8=
 			</data>
 			<key>optional</key>
 			<true/>
@@ -154,14 +172,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			oDU4TzYd41nmpfhkxCD8w61A3VKtXkbv+EeJNc/JocM=
+			xZOvHqgiuUWPuM87E37yWc8H4BEGM3BSWMJ2S9gxG4Q=
 			</data>
 		</dict>
 		<key>Resources/DKSTSettings.app/Contents/MacOS/DKSTSettings</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			87ZLBHdWSKBIUC9atlXgCuNZcmAuvCGGkjq15bk4Ndo=
+			jDJosZOy9+eDg0It9KPqnb5dacg05Z2+KQDTs39A1co=
 			</data>
 		</dict>
 		<key>Resources/DKSTSettings.app/Contents/Resources/About.pdf</key>
@@ -313,6 +331,15 @@
 			<key>optional</key>
 			<true/>
 		</dict>
+		<key>Resources/en.lproj/Localizable.strings</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			eLYftEJj2Z8yrXK37xSAJj079c8PnpYDDxa7IRrciUM=
+			</data>
+			<key>optional</key>
+			<true/>
+		</dict>
 		<key>Resources/hanja.txt</key>
 		<dict>
 			<key>hash2</key>
@@ -325,6 +352,15 @@
 			<key>hash2</key>
 			<data>
 			EsVJSRaoZPl3k2J7ZKhswQnNGWnC6Eb8zFpIzt9ALT0=
+			</data>
+			<key>optional</key>
+			<true/>
+		</dict>
+		<key>Resources/ko.lproj/Localizable.strings</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			huTxJ13wlpBCxwxhPdFdGpQxocikI8pLVKU/vacXrrQ=
 			</data>
 			<key>optional</key>
 			<true/>

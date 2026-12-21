@@ -85,6 +85,10 @@ static BOOL DKSTTextContainsRomanOrIsolatedJamo(NSString *text) {
   NSTextField *_autoStatusField;
   NSButton *_switchBeforeSample;
   NSTextField *_switchDelayField;
+  NSButton *_sweepDelays;
+  BOOL _autoSweep;
+  NSTimeInterval _switchReturnedAt;
+  NSUInteger _delayFailuresBefore;
   NSArray *_autoSamples;
   NSTimer *_cpuTimer;
   NSInteger _autoTargetIndex;
@@ -448,6 +452,10 @@ static BOOL DKSTKeyCodeForCharacter(unichar character, CGKeyCode *keyCode) {
   _switchDelayField = [[NSTextField alloc] initWithFrame:NSMakeRect(410, 12, 70, 26)];
   [_switchDelayField setStringValue:@"0"];
   [content addSubview:_switchDelayField];
+  _sweepDelays = [[NSButton checkboxWithTitle:@"0 / 5 / 10 / 20 / 50 ms 각각 반복"
+      target:nil action:nil] retain];
+  [_sweepDelays setFrame:NSMakeRect(495, 14, 345, 24)];
+  [content addSubview:_sweepDelays];
 
   [_window makeKeyAndOrderFront:nil];
   [NSApp activateIgnoringOtherApps:YES];
@@ -471,6 +479,7 @@ static BOOL DKSTKeyCodeForCharacter(unichar character, CGKeyCode *keyCode) {
   [_autoStatusField release];
   [_switchBeforeSample release];
   [_switchDelayField release];
+  [_sweepDelays release];
   [_autoSamples release];
   [_window release];
   [super dealloc];
@@ -706,30 +715,54 @@ static BOOL DKSTKeyCodeForCharacter(unichar character, CGKeyCode *keyCode) {
         [self performSelector:@selector(typeNextAutoCharacter) withObject:nil afterDelay:0.05];
         return;
       }
+      if (![[context selectedKeyboardInputSource] isEqualToString:english]) {
+        DKSTAppendLog(@"FAIL: English source not confirmed before switching to DKST");
+        [self stopAutoTyping:nil];
+        return;
+      }
       [context setSelectedKeyboardInputSource:hangul];
+      _switchReturnedAt = [NSProcessInfo processInfo].systemUptime;
       _autoSwitchStage = 2;
-      DKSTAppendLog(@"Switch %@ → DKST; requested wait %.0f ms; selected=%@",
-          english, _autoSwitchDelay * 1000, [context selectedKeyboardInputSource]);
       if (_autoSwitchDelay > 0) {
         [self performSelector:@selector(typeNextAutoCharacter) withObject:nil afterDelay:_autoSwitchDelay];
         return;
       }
     }
-    DKSTAppendLog(@"Auto typing pass %ld/%ld %@: %@",
-                  (long)(_autoRepeatIndex + 1),
-                  (long)_autoRepeatCount, [self autoTargetName], sample);
-    [_autoStatusField
-        setStringValue:[NSString stringWithFormat:@"%ld/%ld %@ 입력 중: %@",
-                                                   (long)(_autoRepeatIndex + 1),
-                                                   (long)_autoRepeatCount,
-                                                   [self autoTargetName],
-                                                   sample]];
   }
 
   if (_autoCharacterIndex < [sample length]) {
     CGKeyCode keyCode = 0;
     unichar character = [sample characterAtIndex:_autoCharacterIndex];
-    if (DKSTKeyCodeForCharacter(character, &keyCode)) [self postKeyCode:keyCode];
+    if (!DKSTKeyCodeForCharacter(character, &keyCode)) {
+      DKSTAppendLog(@"FAIL: unsupported character in typing sample");
+      [self stopAutoTyping:nil];
+      return;
+    }
+    BOOL first = _autoCharacterIndex == 0;
+    NSTimeInterval elapsed = 0;
+    if (first && _autoSwitchSources) {
+      if (![NSApp isActive] || ![_window isKeyWindow]) {
+        [self stopAutoTyping:nil];
+        return;
+      }
+      elapsed = [NSProcessInfo processInfo].systemUptime - _switchReturnedAt;
+    }
+    [self postKeyCode:keyCode];
+    if (first) {
+      if (_autoSwitchSources) {
+        DKSTAppendLog(@"English → DKST requested %.0f ms, before first post %.2f ms",
+                      _autoSwitchDelay * 1000, elapsed * 1000);
+      }
+      DKSTAppendLog(@"Auto typing pass %ld/%ld %@: %@",
+                    (long)(_autoRepeatIndex + 1),
+                    (long)_autoRepeatCount, [self autoTargetName], sample);
+      [_autoStatusField
+          setStringValue:[NSString stringWithFormat:@"%ld/%ld %@ 입력 중: %@",
+                                                     (long)(_autoRepeatIndex + 1),
+                                                     (long)_autoRepeatCount,
+                                                     [self autoTargetName],
+                                                     sample]];
+    }
     _autoCharacterIndex++;
     [self performSelector:@selector(typeNextAutoCharacter)
                withObject:nil
@@ -852,9 +885,21 @@ static BOOL DKSTKeyCodeForCharacter(unichar character, CGKeyCode *keyCode) {
              }];
 }
 
+static const int DKSTDelaysMS[] = {0, 5, 10, 20, 50};
+
 - (void)finishAutoPass {
   if (!_autoRunning) return;
   _autoRepeatIndex++;
+  if (_autoSweep) {
+    NSInteger perDelay = _autoRepeatCount / (sizeof DKSTDelaysMS / sizeof *DKSTDelaysMS);
+    if (_autoRepeatIndex % perDelay == 0) {
+      DKSTAppendLog(@"%.0f ms: %lu failed result(s) in %ld passes", _autoSwitchDelay * 1000,
+                    (unsigned long)(_autoFailureCount - _delayFailuresBefore), (long)perDelay);
+      _delayFailuresBefore = _autoFailureCount;
+      if (_autoRepeatIndex < _autoRepeatCount)
+        _autoSwitchDelay = DKSTDelaysMS[_autoRepeatIndex / perDelay] / 1000.0;
+    }
+  }
   if (_autoRepeatIndex < _autoRepeatCount) {
     [self clearInputFields];
     _autoTargetIndex = _autoSampleIndex = _autoCharacterIndex = 0;
@@ -889,8 +934,14 @@ static BOOL DKSTKeyCodeForCharacter(unichar character, CGKeyCode *keyCode) {
   _autoCharacterIndex = 0;
   _autoSwitchStage = 0;
   _autoFailureCount = 0;
-  _autoSwitchSources = ([_switchBeforeSample state] == NSControlStateValueOn);
+  _autoSweep = [_sweepDelays state] == NSControlStateValueOn;
+  _autoSwitchSources = _autoSweep || [_switchBeforeSample state] == NSControlStateValueOn;
   _autoSwitchDelay = MAX(0, MIN(2000, [_switchDelayField doubleValue])) / 1000;
+  if (_autoSweep) {
+    _delayFailuresBefore = 0;
+    _autoRepeatCount *= sizeof DKSTDelaysMS / sizeof *DKSTDelaysMS;
+    _autoSwitchDelay = DKSTDelaysMS[0] / 1000.0;
+  }
   [_autoRunButton setEnabled:NO];
   [_stopButton setEnabled:YES];
   DKSTAppendLog(@"Auto typing pass 1/%ld started", (long)_autoRepeatCount);

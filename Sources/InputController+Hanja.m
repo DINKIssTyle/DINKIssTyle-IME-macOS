@@ -429,7 +429,11 @@ static BOOL DKSTIsHangulSyllable(unichar character) {
   _hanjaReplacementUsesMarkedPrefix = NO;
   _currentHanjaIndex = 0;
 
-  [_candidates hide];
+  @try {
+    [_candidates hide];
+  } @catch (NSException *exception) {
+    DKSTLog(@"Could not dismiss candidate panel: %@", exception);
+  }
   [_currentHanjaInsertionTexts release];
   _currentHanjaInsertionTexts = nil;
   if (_currentHanjaCandidates) {

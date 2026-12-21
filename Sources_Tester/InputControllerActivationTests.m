@@ -6,6 +6,17 @@ static void Assert(BOOL condition, NSString *message) {
   if (!condition) { NSLog(@"FAIL: %@", message); exit(1); }
 }
 
+@interface FailingPanel : NSObject
+@property NSUInteger reads;
+@end
+@implementation FailingPanel
+- (BOOL)isVisible {
+  self.reads++;
+  [NSException raise:NSInvalidSendPortException format:@"panel disconnected"];
+  return NO;
+}
+@end
+
 @interface SyncClient : NSObject
 @property(nonatomic, retain) NSMutableArray *calls;
 @property(nonatomic, retain) NSMutableString *text;
@@ -14,6 +25,8 @@ static void Assert(BOOL condition, NSString *message) {
 @property BOOL showsMarked;
 @property BOOL throwPolicy;
 @property BOOL throwTimeout;
+@property BOOL throwSelectionCheck;
+@property NSTimeInterval overrideDelay;
 @property NSUInteger overrideFailures;
 @property NSUInteger overrideCount;
 @property NSUInteger policyCount;
@@ -45,6 +58,7 @@ static void Assert(BOOL condition, NSString *message) {
   Assert([name isEqualToString:kUSKeylayout], @"unexpected keyboard layout");
   [self.calls addObject:@"override"];
   self.overrideCount++;
+  if (self.overrideDelay) [NSThread sleepForTimeInterval:self.overrideDelay];
   if (self.overrideFailures) {
     self.overrideFailures--;
     [NSException raise:@"UnavailableEndpoint" format:@"injected"];
@@ -55,6 +69,12 @@ static void Assert(BOOL condition, NSString *message) {
   self.policyCount++;
   if (self.throwPolicy) [NSException raise:@"PolicyTimeout" format:@"injected"];
   return self.showsMarked;
+}
+- (BOOL)respondsToSelector:(SEL)selector {
+  if (selector == @selector(selectedRange) && _throwSelectionCheck && _text.length) {
+    [NSException raise:NSInvalidSendPortException format:@"selection proxy disconnected"];
+  }
+  return [super respondsToSelector:selector];
 }
 - (NSRange)selectedRange { self.selectionReads++; return self.selection; }
 - (NSRange)markedRange { self.markedReads++; return self.mark; }
@@ -103,6 +123,12 @@ static void Assert(BOOL condition, NSString *message) {
   return self;
 }
 - (id)textDocument { return nil; }
+- (id)client { return nil; } // No framework IMK server in this test.
+- (void)usePanel:(FailingPanel *)panel withCandidates:(BOOL)open {
+  _candidates = (IMKCandidates *)panel;
+  if (open) _currentHanjaCandidates = [@[@"家"] retain];
+}
+- (void)expireRetryDelay { _lastClientSyncTime -= 3; }
 - (void)reloadUserPreferences {
   self.preferenceLoads++;
   _useMarkedTextForAllApps = self.nextMarkedPreference;
@@ -250,6 +276,90 @@ static void TestDeactivationAvoidsIdleXPCAndClearsClient(void) {
          @"active composition was not committed on deactivateServer:");
 }
 
+static void TestAncillaryFailures(void) {
+  for (int open = 0; open <= 1; open++) {
+    SyncController *controller = [[[SyncController alloc] init] autorelease];
+    SyncClient *client = [[[SyncClient alloc] init] autorelease];
+    FailingPanel *panel = [[[FailingPanel alloc] init] autorelease];
+    [controller usePanel:panel withCandidates:open];
+    [controller activateServer:client];
+    Assert(Type(controller, client, kDKSTKeyCodeR) &&
+           Type(controller, client, kDKSTKeyCodeK), @"panel exception leaked a Roman key");
+    [controller commitComposition:client];
+    Assert([client.text isEqualToString:@"가"] && panel.reads == open,
+           @"ordinary input queried a missing or disconnected panel");
+  }
+  for (int marked = 0; marked <= 1; marked++) {
+    SyncController *controller = [[[SyncController alloc] init] autorelease];
+    SyncClient *client = [[[SyncClient alloc] init] autorelease];
+    client.showsMarked = marked;
+    client.throwSelectionCheck = YES;
+    [controller activateServer:client];
+    Assert(Type(controller, client, kDKSTKeyCodeR) && [client.text isEqualToString:@"ㄱ"],
+           @"post-output observation let the host replay a handled key");
+    client.throwSelectionCheck = NO;
+    Assert(Type(controller, client, kDKSTKeyCodeK) && [client.text isEqualToString:@"가"],
+           @"post-output exception discarded composition");
+  }
+}
+
+static void TestSlowActivation(void) {
+  const int delays[] = {0, 5, 10, 20, 50};
+  for (int i = 0; i < 5; i++) {
+    for (int marked = 0; marked <= 1; marked++) {
+      for (int early = 0; early <= 1; early++) {
+        SyncController *controller = [[[SyncController alloc] init] autorelease];
+        SyncClient *client = [[[SyncClient alloc] init] autorelease];
+        client.showsMarked = marked;
+        client.overrideDelay = 0.005;
+        if (!early) [controller activateServer:client];
+        [NSThread sleepForTimeInterval:delays[i] / 1000.0];
+        Assert(Type(controller, client, kDKSTKeyCodeR), @"first key passed through");
+        Assert([controller markedPolicy] == marked && client.overrideCount == 1 &&
+               [[client.calls firstObject] isEqualToString:@"timeout"], @"first key missing setup");
+        if (!marked) Assert(client.selectionReads == 2, @"duplicate first-key cursor query");
+        if (early) [controller activateServer:client];
+        Assert(Type(controller, client, kDKSTKeyCodeK) && [client.text isEqualToString:@"가"],
+               @"late activation split a syllable");
+        Assert(client.overrideCount == 1 && client.policyCount == 1, @"duplicate setup");
+        [controller commitComposition:client];
+        [controller activateServer:client];
+        Assert(client.overrideCount == 2, @"real reactivation skipped sync");
+      }
+    }
+  }
+  SyncClient *client = [[[SyncClient alloc] init] autorelease];
+  SyncController *controller = [[[SyncController alloc] init] autorelease];
+  client.overrideFailures = 2;
+  [controller activateServer:client];
+  Assert(Type(controller, client, kDKSTKeyCodeR) && Type(controller, client, kDKSTKeyCodeK)
+         && client.overrideCount == 2, @"slow override retried without cooldown");
+  [controller expireRetryDelay];
+  Assert(Type(controller, client, kDKSTKeyCodeS) && client.overrideCount == 3 &&
+         [client.text isEqualToString:@"간"], @"retry did not recover after cooldown");
+
+  SyncClient *unknown = [[[SyncClient alloc] init] autorelease];
+  unknown.bundleID = nil;
+  [controller activateServer:unknown];
+  Assert([unknown.calls indexesOfObjectsPassingTest:^BOOL(id value, NSUInteger idx, BOOL *stop) {
+    return [value isEqual:@"bundle"];
+  }].count == 1, @"activation queried missing bundle ID twice");
+  unknown.bundleID = @"com.example.Recovered";
+  Assert([[controller bundleIdentifierForClient:unknown] isEqual:unknown.bundleID],
+         @"missing bundle ID was cached after activation");
+
+  SyncClient *slow = [[[SyncClient alloc] init] autorelease];
+  slow.overrideDelay = 0.06;
+  slow.overrideFailures = 1;
+  [controller activateServer:slow];
+  Assert(Type(controller, slow, kDKSTKeyCodeR) && Type(controller, slow, kDKSTKeyCodeK)
+         && slow.overrideCount == 1 && [slow.text isEqualToString:@"가"],
+         @"slow endpoint blocked first key on a second override");
+  [controller expireRetryDelay];
+  Assert(Type(controller, slow, kDKSTKeyCodeS) && slow.overrideCount == 2 &&
+         [slow.text isEqualToString:@"간"], @"slow endpoint never recovered");
+}
+
 int main(void) {
   NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
   // The tests execute DKST's real lifecycle body without a live system IMK
@@ -258,6 +368,8 @@ int main(void) {
   Method deactivate = class_getInstanceMethod([IMKInputController class], @selector(deactivateServer:));
   IMP originalActivate = method_setImplementation(activate, (IMP)NoOpLifecycle);
   IMP originalDeactivate = method_setImplementation(deactivate, (IMP)NoOpLifecycle);
+  TestAncillaryFailures();
+  TestSlowActivation();
   TestActivationAndFirstKeys();
   TestBoundedRecoveryAndClientChange();
   TestDeferredPreferencesAndProxyErrors();
