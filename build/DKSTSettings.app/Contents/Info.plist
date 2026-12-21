@@ -10,6 +10,11 @@
 	<string>DKST_pref</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.dinkisstyle.inputmethod.DKST.settings</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>ko</string>
+		<string>en</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>DKST macOS용 한글입력기</string>
 	<key>CFBundlePackageType</key>
